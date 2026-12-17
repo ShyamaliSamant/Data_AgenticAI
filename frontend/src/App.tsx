@@ -1,11 +1,46 @@
-import { useEffect, useState } from 'react'
-import { checkBackendHealth } from './services/api'
-
-type ConnectionState = 'loading' | 'connected' | 'disconnected'
+import { useEffect, useRef, useState } from 'react'
+import { BackendStatus, type ConnectionState } from './components/BackendStatus'
+import { DataQualitySection } from './components/DataQualitySection'
+import { DatasetEmptyState } from './components/DatasetEmptyState'
+import { DatasetInsightsSection } from './components/DatasetInsightsSection'
+import { DatasetProfileSection } from './components/DatasetProfileSection'
+import { DatasetUpload } from './components/DatasetUpload'
+import { Sidebar } from './components/Sidebar'
+import { StatisticalAnalyticsSection } from './components/StatisticalAnalyticsSection'
+import {
+  checkBackendHealth,
+  DatasetEDAError,
+  DatasetProfileError,
+  getDatasetEDA,
+  getDatasetProfile,
+  type DatasetEDAResponse,
+  type DatasetProfileResponse,
+  type DatasetUploadResponse,
+} from './services/api'
 
 function App() {
   const [connection, setConnection] = useState<ConnectionState>('loading')
   const [connectionError, setConnectionError] = useState<string | null>(null)
+  const [uploadedDataset, setUploadedDataset] = useState<DatasetUploadResponse | null>(null)
+  const [datasetProfile, setDatasetProfile] = useState<DatasetProfileResponse | null>(null)
+  const [isProfileLoading, setIsProfileLoading] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
+  const [datasetEda, setDatasetEda] = useState<DatasetEDAResponse | null>(null)
+  const [isEdaLoading, setIsEdaLoading] = useState(false)
+  const [edaError, setEdaError] = useState<string | null>(null)
+  const profileRequestId = useRef(0)
+  const edaRequestId = useRef(0)
+  const edaLoadedUploadId = useRef<string | null>(null)
+
+  function markBackendConnected() {
+    setConnection('connected')
+    setConnectionError(null)
+  }
+
+  function markBackendDisconnected(message: string) {
+    setConnection('disconnected')
+    setConnectionError(message)
+  }
 
   useEffect(() => {
     let active = true
@@ -13,15 +48,17 @@ function App() {
     checkBackendHealth()
       .then(() => {
         if (active) {
-          setConnection('connected')
-          setConnectionError(null)
+          markBackendConnected()
         }
       })
       .catch((error: unknown) => {
         if (active) {
-          setConnection('disconnected')
-          setConnectionError(
-            error instanceof Error ? error.message : 'Unable to reach the backend.',
+          markBackendDisconnected(
+            error instanceof TypeError
+              ? 'Could not connect to the backend.'
+              : error instanceof Error
+                ? error.message
+                : 'Unable to reach the backend.',
           )
         }
       })
@@ -31,118 +68,203 @@ function App() {
     }
   }, [])
 
-  const statusStyles: Record<ConnectionState, string> = {
-    loading: 'bg-amber-400',
-    connected: 'bg-emerald-400',
-    disconnected: 'bg-rose-400',
+  async function loadDatasetProfile(uploadId: string) {
+    const requestId = ++profileRequestId.current
+    setDatasetProfile(null)
+    setProfileError(null)
+    setIsProfileLoading(true)
+
+    try {
+      const profile = await getDatasetProfile(uploadId)
+      if (requestId === profileRequestId.current) {
+        setDatasetProfile(profile)
+        markBackendConnected()
+        void loadDatasetEda(uploadId)
+      }
+    } catch (error: unknown) {
+      if (requestId === profileRequestId.current) {
+        if (error instanceof DatasetProfileError) {
+          setProfileError(error.message)
+        } else if (error instanceof TypeError) {
+          const message = 'Could not connect to the server to load this profile. Please retry.'
+          setProfileError(message)
+          markBackendDisconnected(message)
+        } else {
+          setProfileError('The dataset profile could not be loaded. Please retry.')
+        }
+      }
+    } finally {
+      if (requestId === profileRequestId.current) {
+        setIsProfileLoading(false)
+      }
+    }
   }
-  const statusLabel: Record<ConnectionState, string> = {
-    loading: 'Checking backend…',
-    connected: 'Backend Connected',
-    disconnected: 'Backend Disconnected',
+
+  async function loadDatasetEda(uploadId: string, force = false) {
+    if (!force && edaLoadedUploadId.current === uploadId) {
+      return
+    }
+
+    const requestId = ++edaRequestId.current
+    setDatasetEda(null)
+    setEdaError(null)
+    setIsEdaLoading(true)
+
+    try {
+      const eda = await getDatasetEDA(uploadId)
+      if (requestId === edaRequestId.current) {
+        setDatasetEda(eda)
+        edaLoadedUploadId.current = uploadId
+        markBackendConnected()
+      }
+    } catch (error: unknown) {
+      if (requestId === edaRequestId.current) {
+        if (error instanceof DatasetEDAError) {
+          setEdaError(error.message)
+        } else if (error instanceof TypeError) {
+          const message = 'Could not connect to the server to load statistical analytics. Please retry.'
+          setEdaError(message)
+          markBackendDisconnected(message)
+        } else {
+          setEdaError('Statistical analytics could not be loaded. Please retry.')
+        }
+      }
+    } finally {
+      if (requestId === edaRequestId.current) {
+        setIsEdaLoading(false)
+      }
+    }
+  }
+
+  function handleUploadComplete(result: DatasetUploadResponse) {
+    markBackendConnected()
+    edaRequestId.current += 1
+    edaLoadedUploadId.current = null
+    setUploadedDataset(result)
+    setDatasetEda(null)
+    setIsEdaLoading(false)
+    setEdaError(null)
+    void loadDatasetProfile(result.upload_id)
   }
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-slate-950 text-slate-100">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(14,165,233,0.16),transparent_55%)]"
-      />
-      <div className="relative mx-auto flex min-h-screen w-full max-w-7xl flex-col px-6 py-7 sm:px-10 lg:px-14">
-        <header className="flex items-center justify-between">
-          <a className="flex items-center gap-3" href="/" aria-label="AI Data Analyst Agent home">
-            <span className="grid size-10 place-items-center rounded-xl border border-cyan-300/20 bg-cyan-300/10 text-cyan-200">
-              <svg
-                aria-hidden="true"
-                className="size-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-              >
-                <path d="M4 19V5m0 14h16M8 15v-3m4 3V8m4 7v-5m4 5V6" />
-              </svg>
-            </span>
-            <span className="text-sm font-semibold tracking-wide text-slate-200">
-              AI Data Analyst Agent
-            </span>
-          </a>
-          <div
-            aria-live="polite"
-            className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-slate-300"
-            role="status"
-          >
-            <span
-              aria-hidden="true"
-              className={`size-2 rounded-full ${statusStyles[connection]}`}
-            />
-            <span>{statusLabel[connection]}</span>
+    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
+      <Sidebar />
+
+      <div className="min-w-0 flex-1">
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
+                Workspace
+              </p>
+              <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-900">
+                AI Data Analyst
+              </h1>
+            </div>
+            <BackendStatus state={connection} error={connectionError} />
           </div>
         </header>
 
-        <section className="flex flex-1 flex-col items-center justify-center py-24 text-center">
-          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-cyan-200/15 bg-cyan-200/[0.06] px-3.5 py-1.5 text-xs font-medium tracking-wide text-cyan-100">
-            <span className="size-1.5 rounded-full bg-cyan-300" />
-            YOUR DATA, MORE CLEAR
-          </div>
-          <h1 className="max-w-4xl text-balance text-5xl font-semibold tracking-tight text-white sm:text-6xl lg:text-7xl">
-            Make better decisions
-            <span className="mt-2 block bg-gradient-to-r from-cyan-200 via-sky-300 to-indigo-300 bg-clip-text text-transparent">
-              with your data.
-            </span>
-          </h1>
-          <p className="mt-7 max-w-xl text-pretty text-base leading-7 text-slate-400 sm:text-lg">
-            Chat with your dataset and discover insights.
-          </p>
-
-          <div className="mt-14 w-full max-w-2xl rounded-2xl border border-white/10 bg-slate-900/70 p-5 text-left shadow-2xl shadow-cyan-950/20 backdrop-blur sm:p-6">
-            <div className="flex items-center gap-3">
-              <span className="grid size-9 place-items-center rounded-lg bg-indigo-400/10 text-indigo-200">
-                <svg
-                  aria-hidden="true"
-                  className="size-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                >
-                  <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.64 5.64l2.12 2.12m8.48 8.48 2.12 2.12m0-12.72-2.12 2.12m-8.48 8.48-2.12 2.12M15 9l-6 6m0-6 6 6" />
-                </svg>
-              </span>
-              <div>
-                <p className="text-sm font-medium text-slate-200">Your analysis workspace</p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  The foundations are ready for your data.
-                </p>
-              </div>
+        <main
+          id="dashboard"
+          className="mx-auto max-w-7xl space-y-8 px-5 py-8 sm:px-8 sm:py-10"
+        >
+          <section className="flex flex-col gap-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-8">
+            <div className="max-w-2xl">
+              <p className="text-sm font-medium text-indigo-700">Your analytics workspace</p>
+              <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+                Welcome to your dashboard
+              </h2>
+              <p className="mt-3 text-sm leading-6 text-slate-600 sm:text-base">
+                Bring your data into one place and get ready to explore clear,
+                useful insights.
+              </p>
             </div>
-            <div className="mt-5 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-slate-950/70 px-4 py-3.5 text-sm text-slate-500">
+            <a
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              href="#dataset-upload"
+            >
               <svg
                 aria-hidden="true"
-                className="size-4 shrink-0"
+                className="size-4"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.7"
+                strokeWidth="1.8"
               >
-                <path d="M12 5v14m-7-7h14" />
+                <path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v4h16v-4" />
               </svg>
-              Connect a dataset to get started
-            </div>
-          </div>
-          {connectionError && connection === 'disconnected' && (
-            <p className="mt-4 max-w-xl text-sm text-rose-300" role="alert">
-              {connectionError}
-            </p>
-          )}
-        </section>
+              Upload dataset
+            </a>
+          </section>
 
-        <footer className="flex flex-col items-center justify-between gap-2 border-t border-white/[0.07] pt-5 text-xs text-slate-600 sm:flex-row">
-          <span>AI Data Analyst Agent</span>
-          <span>Private by design. Insight at your pace.</span>
-        </footer>
+          <DatasetUpload
+            onConnectionError={() =>
+              markBackendDisconnected(
+                'Could not connect to the backend. Check your connection and try again.',
+              )
+            }
+            onUploadComplete={handleUploadComplete}
+          />
+
+          {uploadedDataset && (
+            <DatasetProfileSection
+              error={profileError}
+              isLoading={isProfileLoading}
+              onRetry={() => void loadDatasetProfile(uploadedDataset.upload_id)}
+              profile={datasetProfile}
+              uploadedDataset={uploadedDataset}
+            />
+          )}
+
+          <StatisticalAnalyticsSection
+            data={datasetEda}
+            error={edaError}
+            hasDataset={uploadedDataset !== null}
+            isLoading={isEdaLoading}
+            isProfileLoading={isProfileLoading}
+            onRetry={() => {
+              if (uploadedDataset) {
+                void loadDatasetEda(uploadedDataset.upload_id, true)
+              }
+            }}
+            profileReady={datasetProfile?.upload_id === uploadedDataset?.upload_id}
+          />
+
+          <DataQualitySection
+            eda={datasetEda}
+            edaError={edaError}
+            hasDataset={uploadedDataset !== null}
+            isEdaLoading={isEdaLoading}
+            isProfileLoading={isProfileLoading}
+            profile={datasetProfile}
+          />
+
+          <DatasetInsightsSection
+            data={datasetEda}
+            error={edaError}
+            hasDataset={uploadedDataset !== null}
+            isLoading={isEdaLoading}
+            isProfileLoading={isProfileLoading}
+          />
+
+          <section aria-labelledby="recent-heading">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <div>
+                <h2 id="recent-heading" className="text-base font-semibold text-slate-900">
+                  Recent datasets
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Your latest work will be listed here.
+                </p>
+              </div>
+            </div>
+            <DatasetEmptyState uploadedDataset={uploadedDataset} />
+          </section>
+        </main>
       </div>
-    </main>
+    </div>
   )
 }
 
