@@ -1,9 +1,10 @@
-import math
+﻿import math
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from app.models.dataset import DatasetDocument
 from app.services.dataset_processor import (
     build_dataset_profile,
     json_safe_value,
@@ -263,8 +264,11 @@ def analyze_dataset(
     filename: str,
     file_type: str,
     dataset: pd.DataFrame,
+    *,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    profile = build_dataset_profile(upload_id, filename, file_type, dataset)
+    if profile is None:
+        profile = build_dataset_profile(upload_id, filename, file_type, dataset)
     column_names = make_unique_column_names(dataset.columns)
     numeric_analysis: dict[str, dict[str, Any]] = {}
     categorical_analysis: dict[str, dict[str, Any]] = {}
@@ -339,8 +343,8 @@ def analyze_dataset(
     }
 
 
-def generate_dataset_eda(upload_id: str) -> dict[str, Any]:
-    stored_dataset, dataset = load_uploaded_dataset(upload_id)
+def generate_dataset_eda(dataset_record: DatasetDocument) -> dict[str, Any]:
+    stored_dataset, dataset = load_uploaded_dataset(dataset_record)
     return analyze_dataset(
         upload_id=stored_dataset.upload_id,
         filename=stored_dataset.filename,

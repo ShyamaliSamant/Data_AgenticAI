@@ -1,5 +1,4 @@
-import codecs
-import json
+﻿import codecs
 import os
 import posixpath
 import shutil
@@ -15,6 +14,8 @@ from uuid import UUID
 from xml.etree import ElementTree
 
 from fastapi import UploadFile
+
+from app.models.dataset import DatasetDocument
 
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 UPLOAD_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "uploads"
@@ -42,6 +43,12 @@ class StoredDataset:
     path: Path
 
 
+@dataclass(frozen=True)
+class QuarantinedDatasetFile:
+    original_path: Path
+    quarantine_path: Path
+
+
 def sanitize_filename(filename: str | None) -> str:
     normalized = (filename or "").replace("\\", "/")
     basename = normalized.rsplit("/", 1)[-1]
@@ -60,14 +67,22 @@ def sanitize_filename(filename: str | None) -> str:
     return safe_name
 
 
-def resolve_uploaded_dataset(upload_id: str) -> StoredDataset:
+def resolve_dataset_file(dataset: DatasetDocument) -> StoredDataset:
     try:
-        normalized_id = str(UUID(upload_id))
+        normalized_id = str(UUID(dataset.dataset_id))
     except (AttributeError, TypeError, ValueError) as error:
-        raise UploadValidationError(400, "Invalid upload ID.") from error
+        raise UploadValidationError(404, "Uploaded dataset was not found.") from error
 
-    if normalized_id != upload_id.lower():
-        raise UploadValidationError(400, "Invalid upload ID.")
+    if normalized_id != dataset.dataset_id.lower():
+        raise UploadValidationError(404, "Uploaded dataset was not found.")
+
+    extension = f".{dataset.file_type}"
+    expected_filename = f"{normalized_id}{extension}"
+    if (
+        dataset.file_type not in {"csv", "xlsx"}
+        or dataset.stored_filename != expected_filename
+    ):
+        raise UploadValidationError(404, "Uploaded dataset was not found.")
 
     try:
         upload_root = UPLOAD_DIRECTORY.resolve(strict=True)
@@ -77,65 +92,92 @@ def resolve_uploaded_dataset(upload_id: str) -> StoredDataset:
     if upload_root != UPLOAD_DIRECTORY.absolute():
         raise UploadValidationError(404, "Uploaded dataset was not found.")
 
-    matches: list[tuple[str, Path]] = []
-    for extension in ALLOWED_EXTENSIONS:
-        candidate = UPLOAD_DIRECTORY / f"{normalized_id}{extension}"
-        try:
-            resolved_path = candidate.resolve(strict=True)
-        except FileNotFoundError:
-            continue
+    candidate = upload_root / expected_filename
+    if candidate.is_symlink():
+        raise UploadValidationError(404, "Uploaded dataset was not found.")
+    try:
+        dataset_path = candidate.resolve(strict=True)
+    except FileNotFoundError as error:
+        raise UploadValidationError(404, "Uploaded dataset was not found.") from error
 
-        if resolved_path.parent != upload_root or not resolved_path.is_file():
-            raise UploadValidationError(404, "Uploaded dataset was not found.")
-        matches.append((extension, resolved_path))
-
-    if len(matches) != 1:
+    if dataset_path.parent != upload_root or not dataset_path.is_file():
         raise UploadValidationError(404, "Uploaded dataset was not found.")
 
-    extension, dataset_path = matches[0]
-    metadata_path = upload_root / f"{normalized_id}.json"
-    filename = f"{normalized_id}{extension}"
-    try:
-        resolved_metadata_path = metadata_path.resolve(strict=True)
-    except FileNotFoundError:
-        resolved_metadata_path = None
-
-    if resolved_metadata_path is not None:
-        if resolved_metadata_path.parent != upload_root:
-            raise UploadValidationError(404, "Uploaded dataset was not found.")
-        try:
-            with resolved_metadata_path.open("rb") as metadata_file:
-                metadata_bytes = metadata_file.read(4097)
-            if len(metadata_bytes) > 4096:
-                raise UploadValidationError(422, "Stored dataset metadata is invalid.")
-
-            metadata = json.loads(metadata_bytes)
-            stored_filename = metadata["filename"]
-            if (
-                not isinstance(stored_filename, str)
-                or sanitize_filename(stored_filename) != stored_filename
-                or Path(stored_filename).suffix.lower() != extension
-                or metadata["file_type"] != extension[1:]
-                or metadata["size_bytes"] != dataset_path.stat().st_size
-            ):
-                raise UploadValidationError(422, "Stored dataset metadata is invalid.")
-            filename = stored_filename
-        except UploadValidationError:
-            raise
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as error:
-            raise UploadValidationError(422, "Stored dataset metadata is invalid.") from error
-
     size_bytes = dataset_path.stat().st_size
+    if size_bytes != dataset.file_size:
+        raise UploadValidationError(422, "Stored dataset metadata is invalid.")
     if size_bytes > MAX_UPLOAD_SIZE:
         raise UploadValidationError(413, "File exceeds the 10 MB limit.")
 
     return StoredDataset(
-        upload_id=normalized_id,
-        filename=filename,
-        file_type=extension[1:],
+        upload_id=dataset.dataset_id,
+        filename=dataset.original_filename,
+        file_type=dataset.file_type,
         size_bytes=size_bytes,
         path=dataset_path,
     )
+
+
+def cleanup_uploaded_dataset(upload_id: str, file_type: str) -> None:
+    try:
+        normalized_id = str(UUID(upload_id))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise UploadValidationError(500, "Unable to clean up uploaded file.") from error
+
+    if normalized_id != upload_id.lower() or file_type not in {"csv", "xlsx"}:
+        raise UploadValidationError(500, "Unable to clean up uploaded file.")
+
+    upload_root = UPLOAD_DIRECTORY.resolve(strict=True)
+    if upload_root != UPLOAD_DIRECTORY.absolute():
+        raise UploadValidationError(500, "Unable to clean up uploaded file.")
+    stored_path = upload_root / f"{normalized_id}.{file_type}"
+    if not stored_path.exists() and not stored_path.is_symlink():
+        return
+    if stored_path.is_symlink():
+        raise UploadValidationError(500, "Unable to clean up uploaded file.")
+    resolved_path = stored_path.resolve(strict=True)
+    if resolved_path.parent != upload_root or not resolved_path.is_file():
+        raise UploadValidationError(500, "Unable to clean up uploaded file.")
+    resolved_path.unlink()
+
+
+def quarantine_dataset_file(dataset: DatasetDocument) -> QuarantinedDatasetFile:
+    stored_dataset = resolve_dataset_file(dataset)
+    upload_root = stored_dataset.path.parent
+    while True:
+        quarantine_path = upload_root / (
+            f".{dataset.dataset_id}.{uuid.uuid4().hex}.deleting"
+        )
+        try:
+            descriptor = os.open(
+                quarantine_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            continue
+        os.close(descriptor)
+        break
+
+    try:
+        os.replace(stored_dataset.path, quarantine_path)
+    except OSError:
+        quarantine_path.unlink(missing_ok=True)
+        raise
+
+    return QuarantinedDatasetFile(
+        original_path=stored_dataset.path,
+        quarantine_path=quarantine_path,
+    )
+
+
+def restore_quarantined_dataset_file(quarantined: QuarantinedDatasetFile) -> None:
+    if quarantined.quarantine_path.exists():
+        os.replace(quarantined.quarantine_path, quarantined.original_path)
+
+
+def purge_quarantined_dataset_file(quarantined: QuarantinedDatasetFile) -> None:
+    quarantined.quarantine_path.unlink(missing_ok=True)
 
 
 def validate_xlsx(file: BinaryIO) -> None:
@@ -259,7 +301,6 @@ async def store_uploaded_dataset(upload: UploadFile) -> dict[str, str | int]:
     UPLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
     staging_path: Path | None = None
     stored_path: Path | None = None
-    metadata_path: Path | None = None
     size_bytes = 0
     csv_decoder = codecs.getincrementaldecoder("utf-8-sig")() if extension == ".csv" else None
 
@@ -325,28 +366,6 @@ async def store_uploaded_dataset(upload: UploadFile) -> dict[str, str | int]:
                 with staging_path.open("rb") as source:
                     shutil.copyfileobj(source, destination, length=CHUNK_SIZE)
 
-            candidate_metadata_path = UPLOAD_DIRECTORY / f"{upload_id}.json"
-            try:
-                metadata_descriptor = os.open(
-                    candidate_metadata_path,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                )
-            except FileExistsError:
-                stored_path.unlink(missing_ok=True)
-                stored_path = None
-                continue
-
-            metadata_path = candidate_metadata_path
-            with os.fdopen(metadata_descriptor, "w", encoding="utf-8") as metadata_file:
-                json.dump(
-                    {
-                        "filename": filename,
-                        "file_type": extension[1:],
-                        "size_bytes": size_bytes,
-                    },
-                    metadata_file,
-                )
             break
         else:
             raise OSError("Unable to allocate a unique upload filename.")
@@ -361,8 +380,6 @@ async def store_uploaded_dataset(upload: UploadFile) -> dict[str, str | int]:
     except Exception:
         if stored_path is not None:
             stored_path.unlink(missing_ok=True)
-        if metadata_path is not None:
-            metadata_path.unlink(missing_ok=True)
         raise
     finally:
         if staging_path is not None:

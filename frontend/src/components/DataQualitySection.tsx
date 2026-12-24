@@ -1,3 +1,7 @@
+﻿import { QualityScoreCard } from './QualityScoreCard'
+import { MissingValueChart } from './MissingValueChart'
+import { QualityRecommendations } from './QualityRecommendations'
+import { calculateDataQualityScore } from '../utils/dataQualityScore'
 import type { DatasetEDAResponse, DatasetProfileResponse } from '../services/api'
 
 interface DataQualitySectionProps {
@@ -63,6 +67,9 @@ export function DataQualitySection({
     quality?.duplicate_percentage ?? profile?.quality.duplicate_percentage ?? null
   const completeness = quality?.completeness_percentage ?? null
 
+  // Calculate quality score when profile is available
+  const qualityScore = profile ? calculateDataQualityScore(profile) : null
+
   return (
     <section
       aria-busy={isProfileLoading || isEdaLoading}
@@ -94,7 +101,7 @@ export function DataQualitySection({
 
       {hasDataset && isProfileLoading && (
         <div className="rounded-xl border border-slate-200 bg-white px-5 py-6 text-sm text-slate-600" role="status">
-          Loading dataset quality information…
+          Loading dataset quality informationâ€¦
         </div>
       )}
 
@@ -115,6 +122,17 @@ export function DataQualitySection({
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
               EDA-specific quality metrics are unavailable. Available profile quality information is retained; retry in Statistical Analytics.
             </p>
+          )}
+
+          {/* Quality Score Card */}
+          {qualityScore && <QualityScoreCard qualityScore={qualityScore} />}
+
+          {/* Quality Recommendations */}
+          {qualityScore && <QualityRecommendations issues={qualityScore.issues} />}
+
+          {/* Missing Value Chart */}
+          {profile.columns.length > 0 && (
+            <MissingValueChart columns={profile.columns} maxColumnsToShow={10} />
           )}
 
           <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">

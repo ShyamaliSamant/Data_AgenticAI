@@ -1,4 +1,7 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
+@import "./styles/themes.css";
+
+@variant dark (.dark &);
 
 :root {
   font-family:
@@ -17,7 +20,8 @@
 html {
   min-width: 320px;
   min-height: 100%;
-  background: #f8fafc;
+  background: rgb(var(--color-background));
+  color: rgb(var(--color-text-primary));
 }
 
 body {

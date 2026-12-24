@@ -1,9 +1,10 @@
-import { useRef, useState, type DragEvent } from 'react'
+﻿import { useRef, useState, type DragEvent } from 'react'
 import {
   DatasetUploadError,
   type DatasetUploadResponse,
   uploadDataset,
 } from '../services/api'
+import { useAuth } from '../auth/AuthContext'
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 
@@ -40,6 +41,7 @@ export function DatasetUpload({
   onUploadComplete,
   onConnectionError,
 }: DatasetUploadProps) {
+  const { authenticatedRequest } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const uploadInProgress = useRef(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -93,7 +95,7 @@ export function DatasetUpload({
     setErrorMessage(null)
     setUploadResult(null)
     try {
-      const result = await uploadDataset(selectedFile)
+      const result = await uploadDataset(selectedFile, authenticatedRequest())
       setUploadResult(result)
       setSelectedFile(null)
       onUploadComplete(result)
@@ -199,7 +201,7 @@ export function DatasetUpload({
           type="file"
         />
         <p className="mt-3 text-xs text-slate-500" id="dataset-upload-guidance">
-          CSV or XLSX · Maximum file size 10 MiB
+          CSV or XLSX Â· Maximum file size 10 MiB
         </p>
       </div>
 
@@ -293,7 +295,7 @@ export function DatasetUpload({
               />
             </svg>
           )}
-          {isUploading ? 'Uploading…' : 'Upload dataset'}
+          {isUploading ? 'Uploadingâ€¦' : 'Upload dataset'}
         </button>
       </div>
     </section>

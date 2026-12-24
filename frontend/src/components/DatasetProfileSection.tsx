@@ -1,4 +1,6 @@
-import { StatCard } from './StatCard'
+﻿import { StatCard } from './StatCard'
+import { Badge } from './ui/Badge'
+import { DataTypeIcon, inferDataTypeCategory } from './ui/DataTypeIcon'
 import type {
   DatasetColumnProfile,
   DatasetProfileResponse,
@@ -11,6 +13,9 @@ interface DatasetProfileSectionProps {
   isLoading: boolean
   error: string | null
   onRetry: () => void
+  onDelete: () => void
+  isDeleting: boolean
+  deleteError: string | null
 }
 
 interface ColumnTableProps {
@@ -23,7 +28,7 @@ interface DataPreviewProps {
 
 function formatCellValue(value: unknown): string {
   if (value === null || value === undefined) {
-    return '—'
+    return 'â€”'
   }
   if (typeof value === 'string') {
     return value.length > 0 ? value : '""'
@@ -32,7 +37,7 @@ function formatCellValue(value: unknown): string {
     return String(value)
   }
   try {
-    return JSON.stringify(value) ?? '—'
+    return JSON.stringify(value) ?? 'â€”'
   } catch {
     return 'Value unavailable'
   }
@@ -51,40 +56,55 @@ function ColumnTable({ columns }: ColumnTableProps) {
     <div className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200">
       <table className="w-full min-w-[48rem] table-fixed text-left text-sm">
         <caption className="sr-only">Dataset column types and data quality</caption>
-        <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+        <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
           <tr>
-            <th className="w-[24%] px-4 py-3">Column</th>
-            <th className="w-[15%] px-4 py-3">Data type</th>
-            <th className="w-[15%] px-4 py-3">Category</th>
-            <th className="w-[15%] px-4 py-3">Missing</th>
-            <th className="w-[16%] px-4 py-3">Missing %</th>
-            <th className="w-[15%] px-4 py-3">Unique values</th>
+            <th className="w-[26%] px-4 py-3">Column</th>
+            <th className="w-[16%] px-4 py-3">Data type</th>
+            <th className="w-[14%] px-4 py-3">Category</th>
+            <th className="w-[13%] px-4 py-3">Missing</th>
+            <th className="w-[14%] px-4 py-3">Missing %</th>
+            <th className="w-[17%] px-4 py-3">Unique values</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {columns.map((column, index) => (
-            <tr className="bg-white" key={`${column.name}-${index}`}>
-              <th
-                className="break-words px-4 py-3 font-medium text-slate-900"
-                scope="row"
+          {columns.map((column, index) => {
+            const dataTypeCategory = inferDataTypeCategory(column.dtype)
+            return (
+              <tr
+                className="bg-white transition-colors hover:bg-slate-50"
+                key={`${column.name}-${index}`}
               >
-                {column.name}
-              </th>
-              <td className="break-words px-4 py-3 text-slate-600">{column.dtype}</td>
-              <td className="px-4 py-3 text-slate-600">
-                {column.category === 'numeric' ? 'Numeric' : 'Categorical'}
-              </td>
-              <td className="px-4 py-3 text-slate-600">
-                {column.missing_count.toLocaleString()}
-              </td>
-              <td className="px-4 py-3 text-slate-600">
-                {column.missing_percentage.toFixed(2)}%
-              </td>
-              <td className="px-4 py-3 text-slate-600">
-                {column.unique_count.toLocaleString()}
-              </td>
-            </tr>
-          ))}
+                <th
+                  className="break-words px-4 py-3 font-medium text-slate-900"
+                  scope="row"
+                >
+                  {column.name}
+                </th>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <DataTypeIcon category={dataTypeCategory} dtype={column.dtype} size="sm" />
+                    <span className="break-words text-slate-600">{column.dtype}</span>
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <Badge
+                    variant={column.category === 'numeric' ? 'info' : 'neutral'}
+                  >
+                    {column.category === 'numeric' ? 'Numeric' : 'Categorical'}
+                  </Badge>
+                </td>
+                <td className="px-4 py-3 text-slate-600">
+                  {column.missing_count.toLocaleString()}
+                </td>
+                <td className="px-4 py-3 text-slate-600">
+                  {column.missing_percentage.toFixed(2)}%
+                </td>
+                <td className="px-4 py-3 text-slate-600">
+                  {column.unique_count.toLocaleString()}
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>
@@ -111,42 +131,62 @@ function DataPreview({ profile }: DataPreviewProps) {
   }
 
   return (
-    <div className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200">
-      <table className="w-max min-w-full text-left text-sm">
-        <caption className="sr-only">
-          First {previewRows.length} rows of {profile.filename}
-        </caption>
-        <thead className="bg-slate-50 text-xs font-semibold text-slate-700">
-          <tr>
-            {profile.columns.map((column, index) => (
+    <div className="space-y-3">
+      <p className="text-xs text-slate-500">
+        Showing {previewRows.length} of {profile.shape.rows.toLocaleString()} rows
+      </p>
+      <div className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-max min-w-full text-left text-sm">
+          <caption className="sr-only">
+            First {previewRows.length} rows of {profile.filename}
+          </caption>
+          <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold text-slate-700 shadow-sm">
+            <tr>
               <th
-                className="max-w-64 min-w-36 break-words px-4 py-3"
-                key={`${column.name}-${index}`}
+                className="sticky left-0 z-20 bg-slate-50 px-3 py-3 text-right"
                 scope="col"
               >
-                {column.name}
+                #
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {previewRows.map((row, rowIndex) => (
-            <tr className="bg-white" key={rowIndex}>
-              {profile.columns.map((column, columnIndex) => {
-                const hasValue = Object.prototype.hasOwnProperty.call(row, column.name)
-                return (
-                  <td
-                    className="max-w-64 min-w-36 break-words px-4 py-3 align-top text-slate-700"
-                    key={`${column.name}-${columnIndex}`}
-                  >
-                    {formatCellValue(hasValue ? row[column.name] : null)}
-                  </td>
-                )
-              })}
+              {profile.columns.map((column, index) => (
+                <th
+                  className="max-w-64 min-w-36 break-words px-4 py-3"
+                  key={`${column.name}-${index}`}
+                  scope="col"
+                >
+                  {column.name}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {previewRows.map((row, rowIndex) => (
+              <tr className="bg-white transition-colors hover:bg-slate-50" key={rowIndex}>
+                <td className="sticky left-0 z-10 bg-white px-3 py-3 text-right text-xs font-medium text-slate-500 group-hover:bg-slate-50">
+                  {rowIndex + 1}
+                </td>
+                {profile.columns.map((column, columnIndex) => {
+                  const hasValue = Object.prototype.hasOwnProperty.call(row, column.name)
+                  const cellValue = hasValue ? row[column.name] : null
+                  const displayValue = formatCellValue(cellValue)
+                  const isEmpty = cellValue === null || cellValue === undefined
+
+                  return (
+                    <td
+                      className={`max-w-64 min-w-36 break-words px-4 py-3 align-top ${
+                        isEmpty ? 'italic text-slate-400' : 'text-slate-700'
+                      }`}
+                      key={`${column.name}-${columnIndex}`}
+                    >
+                      {displayValue}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -157,6 +197,9 @@ export function DatasetProfileSection({
   isLoading,
   error,
   onRetry,
+  onDelete,
+  isDeleting,
+  deleteError,
 }: DatasetProfileSectionProps) {
   const heading = profile?.filename ?? uploadedDataset.filename
 
@@ -168,18 +211,36 @@ export function DatasetProfileSection({
       id="dataset-profile"
     >
       <div className="space-y-4" id="dataset-overview-summary">
-        <div>
-          <p className="text-sm font-medium text-indigo-700">Dataset overview</p>
-          <h2
-            className="mt-1 break-words text-xl font-semibold tracking-tight text-slate-900"
-            id="dataset-profile-heading"
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-sm font-medium text-indigo-700">Dataset overview</p>
+            <h2
+              className="mt-1 break-words text-xl font-semibold tracking-tight text-slate-900"
+              id="dataset-profile-heading"
+            >
+              {heading}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {uploadedDataset.file_type.toUpperCase()} dataset
+            </p>
+          </div>
+          <button
+            className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={isDeleting}
+            onClick={onDelete}
+            type="button"
           >
-            {heading}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {uploadedDataset.file_type.toUpperCase()} dataset
-          </p>
+            {isDeleting ? 'Deletingâ€¦' : 'Delete dataset'}
+          </button>
         </div>
+        {deleteError && (
+          <p
+            className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {deleteError}
+          </p>
+        )}
         {!isLoading && !error && profile && (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
@@ -237,7 +298,7 @@ export function DatasetProfileSection({
               d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4Z"
             />
           </svg>
-          Loading dataset profile…
+          Loading dataset profileâ€¦
         </div>
       )}
 

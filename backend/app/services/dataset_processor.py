@@ -1,4 +1,4 @@
-import math
+﻿import math
 import zipfile
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
@@ -12,7 +12,8 @@ import pandas as pd
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from app.services.upload_storage import StoredDataset, resolve_uploaded_dataset
+from app.models.dataset import DatasetDocument
+from app.services.upload_storage import StoredDataset, resolve_dataset_file
 
 MAX_PROCESSING_ROWS = 100_000
 MAX_PROCESSING_COLUMNS = 200
@@ -175,6 +176,8 @@ def build_dataset_profile(
     filename: str,
     file_type: str,
     dataset: pd.DataFrame,
+    *,
+    include_preview: bool = True,
 ) -> dict[str, Any]:
     row_count, column_count = dataset.shape
     columns = []
@@ -209,13 +212,17 @@ def build_dataset_profile(
             categorical_columns.append(name)
 
     duplicate_rows = int(dataset.duplicated().sum())
-    preview = [
-        {
-            name: json_safe_value(value)
-            for name, value in zip(column_names, row)
-        }
-        for row in dataset.head(PREVIEW_ROWS).itertuples(index=False, name=None)
-    ]
+    preview = (
+        [
+            {
+                name: json_safe_value(value)
+                for name, value in zip(column_names, row)
+            }
+            for row in dataset.head(PREVIEW_ROWS).itertuples(index=False, name=None)
+        ]
+        if include_preview
+        else []
+    )
 
     return {
         "upload_id": upload_id,
@@ -274,8 +281,10 @@ def json_safe_value(value: Any) -> Any:
     return value
 
 
-def load_uploaded_dataset(upload_id: str) -> tuple[StoredDataset, pd.DataFrame]:
-    stored_dataset: StoredDataset = resolve_uploaded_dataset(upload_id)
+def load_uploaded_dataset(
+    dataset_record: DatasetDocument,
+) -> tuple[StoredDataset, pd.DataFrame]:
+    stored_dataset = resolve_dataset_file(dataset_record)
 
     file_type = detect_file_format(stored_dataset.path)
     if file_type != stored_dataset.file_type:
@@ -290,8 +299,8 @@ def load_uploaded_dataset(upload_id: str) -> tuple[StoredDataset, pd.DataFrame]:
     return stored_dataset, dataset
 
 
-def profile_uploaded_dataset(upload_id: str) -> dict[str, Any]:
-    stored_dataset, dataset = load_uploaded_dataset(upload_id)
+def profile_uploaded_dataset(dataset_record: DatasetDocument) -> dict[str, Any]:
+    stored_dataset, dataset = load_uploaded_dataset(dataset_record)
     return build_dataset_profile(
         upload_id=stored_dataset.upload_id,
         filename=stored_dataset.filename,

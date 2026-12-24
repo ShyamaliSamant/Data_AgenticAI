@@ -1,4 +1,4 @@
-.env
+﻿.env
 .env.*
 !.env.example
 .venv/
@@ -12,5 +12,14 @@ coverage/
 .ruff_cache/
 __pycache__/
 *.py[cod]
+*.pyc
 .vite/
 backend/data/uploads/
+*.log
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/settings.json
+.idea/

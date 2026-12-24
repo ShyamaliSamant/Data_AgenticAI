@@ -1,0 +1,159 @@
+﻿/**
+ * Premium AI SaaS Design System - Theme Variables
+ * Phase 2.3 - Foundation
+ *
+ * Color values are in RGB format without rgb() wrapper
+ * Usage: rgb(var(--color-background))
+ *
+ * This allows alpha channel modification:
+ * rgb(var(--color-background) / 0.5)
+ */
+
+@layer base {
+  :root {
+    /* Brand Colors */
+    --color-brand-primary: 79 70 229; /* indigo-600 */
+    --color-brand-primary-hover: 67 56 202; /* indigo-700 */
+    --color-brand-secondary: 139 92 246; /* violet-500 */
+    --color-brand-accent: 20 184 166; /* teal-500 */
+
+    /* Background Colors */
+    --color-background: 248 250 252; /* slate-50 */
+    --color-surface: 255 255 255; /* white */
+    --color-surface-elevated: 255 255 255; /* white with shadow */
+    --color-surface-hover: 248 250 252; /* slate-50 */
+
+    /* Border Colors */
+    --color-border: 226 232 240; /* slate-200 */
+    --color-border-hover: 203 213 225; /* slate-300 */
+    --color-border-focus: 165 180 252; /* indigo-300 */
+
+    /* Text Colors */
+    --color-text-primary: 15 23 42; /* slate-900 */
+    --color-text-secondary: 71 85 105; /* slate-600 */
+    --color-text-tertiary: 148 163 184; /* slate-400 */
+    --color-text-inverse: 255 255 255; /* white */
+
+    /* Semantic Colors */
+    --color-success: 16 185 129; /* emerald-500 */
+    --color-success-bg: 236 253 245; /* emerald-50 */
+    --color-success-text: 6 95 70; /* emerald-800 */
+
+    --color-warning: 245 158 11; /* amber-500 */
+    --color-warning-bg: 254 243 199; /* amber-50 */
+    --color-warning-text: 146 64 14; /* amber-800 */
+
+    --color-error: 239 68 68; /* rose-500 */
+    --color-error-bg: 255 241 242; /* rose-50 */
+    --color-error-text: 159 18 57; /* rose-800 */
+
+    --color-info: 14 165 233; /* sky-500 */
+    --color-info-bg: 240 249 255; /* sky-50 */
+    --color-info-text: 7 89 133; /* sky-800 */
+
+    /* Sidebar Colors (Dark by default) */
+    --color-sidebar-bg: 15 23 42; /* slate-900 */
+    --color-sidebar-border: 30 41 59; /* slate-800 */
+    --color-sidebar-text: 148 163 184; /* slate-400 */
+    --color-sidebar-text-hover: 226 232 240; /* slate-200 */
+    --color-sidebar-active-bg: 79 70 229; /* indigo-600 */
+    --color-sidebar-active-text: 255 255 255; /* white */
+
+    /* Focus Ring */
+    --color-focus-ring: 79 70 229; /* indigo-600 */
+
+    /* Shadow Colors (for elevation) */
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+    --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+    --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+    --shadow-brand: 0 4px 14px 0 rgb(79 70 229 / 0.15);
+  }
+
+  .dark {
+    /* Background Colors */
+    --color-background: 15 23 42; /* slate-900 */
+    --color-surface: 30 41 59; /* slate-800 */
+    --color-surface-elevated: 51 65 85; /* slate-700 */
+    --color-surface-hover: 51 65 85; /* slate-700 */
+
+    /* Border Colors */
+    --color-border: 51 65 85; /* slate-700 */
+    --color-border-hover: 71 85 105; /* slate-600 */
+    --color-border-focus: 129 140 248; /* indigo-400 */
+
+    /* Text Colors */
+    --color-text-primary: 241 245 249; /* slate-100 */
+    --color-text-secondary: 203 213 225; /* slate-300 */
+    --color-text-tertiary: 100 116 139; /* slate-500 */
+    --color-text-inverse: 15 23 42; /* slate-900 */
+
+    /* Semantic Colors - Adjust for dark mode */
+    --color-success-bg: 6 78 59; /* emerald-900 */
+    --color-success-text: 167 243 208; /* emerald-300 */
+
+    --color-warning-bg: 120 53 15; /* amber-900 */
+    --color-warning-text: 252 211 77; /* amber-300 */
+
+    --color-error-bg: 136 19 55; /* rose-900 */
+    --color-error-text: 252 165 165; /* rose-300 */
+
+    --color-info-bg: 12 74 110; /* sky-900 */
+    --color-info-text: 125 211 252; /* sky-300 */
+
+    /* Sidebar Colors (Lighter in dark mode for distinction) */
+    --color-sidebar-bg: 30 41 59; /* slate-800 */
+    --color-sidebar-border: 51 65 85; /* slate-700 */
+    --color-sidebar-text: 148 163 184; /* slate-400 */
+    --color-sidebar-text-hover: 241 245 249; /* slate-100 */
+    --color-sidebar-active-bg: 79 70 229; /* indigo-600 */
+    --color-sidebar-active-text: 255 255 255; /* white */
+
+    /* Focus Ring */
+    --color-focus-ring: 129 140 248; /* indigo-400 */
+
+    /* Shadow Colors (stronger in dark mode) */
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.5);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5), 0 4px 6px -4px rgb(0 0 0 / 0.5);
+    --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.5), 0 8px 10px -6px rgb(0 0 0 / 0.5);
+    --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.5);
+    --shadow-brand: 0 4px 14px 0 rgb(79 70 229 / 0.3);
+  }
+}
+
+/* Focus visible styling for accessibility */
+@layer base {
+  *:focus-visible {
+    outline: 2px solid rgb(var(--color-focus-ring));
+    outline-offset: 2px;
+  }
+}
+
+/* Respect user's motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Smooth theme transitions (but not on initial load) */
+@layer base {
+  html.theme-transitioning,
+  html.theme-transitioning *,
+  html.theme-transitioning *::before,
+  html.theme-transitioning *::after {
+    transition:
+      background-color 200ms ease-in-out,
+      border-color 200ms ease-in-out,
+      color 200ms ease-in-out,
+      fill 200ms ease-in-out,
+      stroke 200ms ease-in-out !important;
+  }
+}

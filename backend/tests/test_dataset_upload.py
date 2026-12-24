@@ -1,16 +1,89 @@
+﻿from collections.abc import Iterator
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+from pymongo.errors import PyMongoError
 
+from app.api.dependencies.auth import get_current_user
+from app.core.database import DATASETS_COLLECTION, get_database
 from app.main import app
+from app.models.user import UserPublic
 from app.services import upload_storage
 
 client = TestClient(app)
+USER_A_ID = "00000000-0000-4000-8000-000000000001"
+USER_B_ID = "00000000-0000-4000-8000-000000000002"
+
+
+class DatasetCollection:
+    def __init__(self) -> None:
+        self.documents: dict[str, dict[str, object]] = {}
+        self.insert_error: Exception | None = None
+        self.delete_error: Exception | None = None
+
+    def insert_one(self, document: dict[str, object]) -> None:
+        if self.insert_error is not None:
+            raise self.insert_error
+        dataset_id = str(document["dataset_id"])
+        if dataset_id in self.documents:
+            raise RuntimeError("duplicate dataset identifier")
+        self.documents[dataset_id] = dict(document)
+
+    def find_one(self, query: dict[str, object]) -> dict[str, object] | None:
+        for document in self.documents.values():
+            if all(document.get(key) == value for key, value in query.items()):
+                return dict(document)
+        return None
+
+    def delete_one(self, query: dict[str, object]) -> SimpleNamespace:
+        if self.delete_error is not None:
+            raise self.delete_error
+        for dataset_id, document in self.documents.items():
+            if all(document.get(key) == value for key, value in query.items()):
+                del self.documents[dataset_id]
+                return SimpleNamespace(deleted_count=1)
+        return SimpleNamespace(deleted_count=0)
+
+
+class DatasetAPIState:
+    def __init__(self, collection: DatasetCollection) -> None:
+        self.collection = collection
+
+    @staticmethod
+    def user(user_id: str) -> UserPublic:
+        return UserPublic(
+            id=user_id,
+            name="Dataset Test User",
+            email="dataset@example.com",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+            is_active=True,
+        )
+
+    def authenticate_as(self, user_id: str) -> None:
+        app.dependency_overrides[get_current_user] = lambda: self.user(user_id)
+
+
+@pytest.fixture(autouse=True)
+def dataset_api() -> Iterator[DatasetAPIState]:
+    previous_overrides = app.dependency_overrides.copy()
+    collection = DatasetCollection()
+    database = {DATASETS_COLLECTION: collection}
+    app.dependency_overrides[get_database] = lambda: database
+    state = DatasetAPIState(collection)
+    state.authenticate_as(USER_A_ID)
+
+    yield state
+
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(previous_overrides)
 
 
 @pytest.fixture
@@ -327,7 +400,7 @@ def test_profile_rejects_invalid_and_unknown_upload_ids(
     assert unknown.json() == {"detail": "Uploaded dataset was not found."}
 
 
-def test_profile_supports_legacy_upload_without_metadata(
+def test_profile_does_not_expose_legacy_upload_without_owner_metadata(
     upload_directory: Path,
 ) -> None:
     upload_id = "00000000-0000-4000-8000-000000000002"
@@ -339,8 +412,8 @@ def test_profile_supports_legacy_upload_without_metadata(
 
     response = client.get(f"/api/datasets/{upload_id}/profile")
 
-    assert response.status_code == 200
-    assert response.json()["filename"] == f"{upload_id}.csv"
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
 
 
 def test_eda_api_returns_calculated_csv_analysis(upload_directory: Path) -> None:
@@ -493,3 +566,340 @@ def test_storage_failure_returns_safe_generic_error(
     assert response.status_code == 500
     assert response.json() == {"detail": "Unable to store uploaded file."}
     assert str(tmp_path) not in response.text
+
+
+def test_unauthenticated_upload_is_rejected(
+    upload_directory: Path,
+) -> None:
+    current_user_override = app.dependency_overrides.pop(get_current_user)
+    try:
+        response = client.post(
+            "/api/datasets/upload",
+            files={"file": ("customers.csv", b"name\nAda\n", "text/csv")},
+        )
+    finally:
+        app.dependency_overrides[get_current_user] = current_user_override
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert not upload_directory.exists()
+
+
+def test_unauthenticated_profile_is_rejected(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("customers.csv", b"value\nprivate\n", "text/csv")},
+    )
+    current_user_override = app.dependency_overrides.pop(get_current_user)
+    try:
+        response = client.get(
+            f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+        )
+    finally:
+        app.dependency_overrides[get_current_user] = current_user_override
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_authenticated_upload_persists_authenticated_owner(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    response = client.post(
+        "/api/datasets/upload",
+        files={"file": ("customers.csv", b"name\nAda\n", "text/csv")},
+    )
+
+    assert response.status_code == 201
+    dataset = dataset_api.collection.documents[response.json()["upload_id"]]
+    assert dataset["user_id"] == USER_A_ID
+    assert dataset["original_filename"] == "customers.csv"
+    assert dataset["stored_filename"] == f"{response.json()['upload_id']}.csv"
+    assert "path" not in dataset
+
+
+def test_user_id_request_field_cannot_override_authenticated_owner(
+    dataset_api: DatasetAPIState,
+) -> None:
+    dataset_api.authenticate_as(USER_B_ID)
+    response = client.post(
+        "/api/datasets/upload",
+        data={"user_id": USER_A_ID},
+        files={"file": ("customers.csv", b"name\nAda\n", "text/csv")},
+    )
+
+    assert response.status_code == 201
+    dataset = dataset_api.collection.documents[response.json()["upload_id"]]
+    assert dataset["user_id"] == USER_B_ID
+
+
+def test_owner_can_access_dataset_profile(
+    upload_directory: Path,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["preview"] == [{"value": "owned"}]
+
+
+def test_other_user_cannot_access_dataset(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    dataset_api.authenticate_as(USER_B_ID)
+
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
+
+
+def test_other_user_cannot_access_dataset_preview(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nsecret\n", "text/csv")},
+    )
+    dataset_api.authenticate_as(USER_B_ID)
+
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+    )
+
+    assert response.status_code == 404
+    assert "secret" not in response.text
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
+
+
+def test_other_user_cannot_access_dataset_profile(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    dataset_api.authenticate_as(USER_B_ID)
+
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+    )
+
+    assert response.status_code == 404
+
+
+def test_other_user_cannot_access_dataset_eda(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"x,y\n1,2\n2,4\n", "text/csv")},
+    )
+    dataset_api.authenticate_as(USER_B_ID)
+
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/eda"
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
+
+
+def test_user_cannot_read_dataset_owned_by_another_user_in_reverse(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    dataset_api.authenticate_as(USER_B_ID)
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nsecret\n", "text/csv")},
+    )
+    dataset_api.authenticate_as(USER_A_ID)
+
+    response = client.get(
+        f"/api/datasets/{uploaded.json()['upload_id']}/profile"
+    )
+
+    assert response.status_code == 404
+    assert "private.csv" not in response.text
+    assert "secret" not in response.text
+
+
+def test_nonexistent_dataset_returns_404() -> None:
+    response = client.get(
+        "/api/datasets/00000000-0000-4000-8000-000000000099/profile"
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
+
+
+def test_metadata_failure_cleans_up_saved_file(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    dataset_api.collection.insert_error = PyMongoError("database unavailable")
+
+    response = client.post(
+        "/api/datasets/upload",
+        files={"file": ("customers.csv", b"name\nAda\n", "text/csv")},
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "Database is temporarily unavailable."
+    }
+    assert list(upload_directory.iterdir()) == []
+
+
+def test_missing_physical_file_returns_safe_not_found(
+    upload_directory: Path,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("customers.csv", b"value\n1\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    (upload_directory / f"{upload_id}.csv").unlink()
+
+    response = client.get(f"/api/datasets/{upload_id}/profile")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Uploaded dataset was not found."}
+
+
+def test_storage_path_from_metadata_cannot_traverse_upload_directory(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("customers.csv", b"value\n1\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    outside_path = upload_directory.parent / "outside.csv"
+    outside_path.write_text("secret\nvalue\n", encoding="utf-8")
+    dataset_api.collection.documents[upload_id]["stored_filename"] = (
+        f"../{outside_path.name}"
+    )
+
+    response = client.get(f"/api/datasets/{upload_id}/profile")
+
+    assert response.status_code == 404
+    assert outside_path.read_text(encoding="utf-8") == "secret\nvalue\n"
+
+
+def test_other_user_cannot_delete_dataset_file(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    stored_path = upload_directory / f"{upload_id}.csv"
+    dataset_api.authenticate_as(USER_B_ID)
+
+    response = client.delete(f"/api/datasets/{upload_id}")
+
+    assert response.status_code == 404
+    assert stored_path.read_bytes() == b"value\nowned\n"
+    assert upload_id in dataset_api.collection.documents
+
+
+def test_user_cannot_delete_another_users_dataset_in_reverse(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    dataset_api.authenticate_as(USER_B_ID)
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    stored_path = upload_directory / f"{upload_id}.csv"
+    dataset_api.authenticate_as(USER_A_ID)
+
+    response = client.delete(f"/api/datasets/{upload_id}")
+
+    assert response.status_code == 404
+    assert stored_path.read_bytes() == b"value\nowned\n"
+    assert upload_id in dataset_api.collection.documents
+
+
+def test_owner_can_delete_dataset_and_file(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    stored_path = upload_directory / f"{upload_id}.csv"
+
+    response = client.delete(f"/api/datasets/{upload_id}")
+
+    assert response.status_code == 204
+    assert not stored_path.exists()
+    assert upload_id not in dataset_api.collection.documents
+
+
+def test_deleted_dataset_cannot_be_accessed_again(
+    upload_directory: Path,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+
+    deleted = client.delete(f"/api/datasets/{upload_id}")
+    profile = client.get(f"/api/datasets/{upload_id}/profile")
+    eda = client.get(f"/api/datasets/{upload_id}/eda")
+
+    assert deleted.status_code == 204
+    assert profile.status_code == eda.status_code == 404
+    assert profile.json() == eda.json() == {
+        "detail": "Uploaded dataset was not found."
+    }
+    assert not (upload_directory / f"{upload_id}.csv").exists()
+
+
+def test_database_failure_during_delete_restores_dataset_file(
+    upload_directory: Path,
+    dataset_api: DatasetAPIState,
+) -> None:
+    uploaded = client.post(
+        "/api/datasets/upload",
+        files={"file": ("private.csv", b"value\nowned\n", "text/csv")},
+    )
+    upload_id = uploaded.json()["upload_id"]
+    stored_path = upload_directory / f"{upload_id}.csv"
+    dataset_api.collection.delete_error = PyMongoError("database unavailable")
+
+    response = client.delete(f"/api/datasets/{upload_id}")
+
+    assert response.status_code == 503
+    assert stored_path.read_bytes() == b"value\nowned\n"
+    assert upload_id in dataset_api.collection.documents
