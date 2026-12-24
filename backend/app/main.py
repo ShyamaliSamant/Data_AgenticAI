@@ -14,14 +14,19 @@ from app.core.database import lifespan
 
 app = FastAPI(title="AI Data Analyst Agent API", lifespan=lifespan)
 
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in settings.frontend_origin.split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 app.include_router(health_router, prefix="/api")
 app.include_router(ai_router, prefix="/api/ai", tags=["ai"])
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
